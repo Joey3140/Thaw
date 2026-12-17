@@ -26,17 +26,30 @@ nonisolated enum ThawFocusModeStore {
         return profileName(forID: id) ?? id
     }
 
+    /// A profiles directory to read instead of the one in Application Support,
+    /// for the current task only.
+    ///
+    /// Tests set it: their host is not sandboxed, so the default directory is
+    /// the user's own, and a test manifest written there replaces their
+    /// profiles. ``ProfileManager`` takes its directory as an init argument
+    /// for the same reason.
+    @TaskLocal static var profilesDirectoryOverride: URL?
+
     /// The profile manifest, shared with ``ProfileEntityQuery``.
     static var manifestURL: URL? {
-        FileManager.default
+        if let profilesDirectoryOverride {
+            return profilesDirectoryOverride.appendingPathComponent("profiles.json")
+        }
+        return FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)
             .first?
             .appendingPathComponent("Thaw/Profiles/profiles.json")
     }
 
-    /// Names by profile id, with the manifest's modification date at the time
-    /// it was parsed.
+    /// Names by profile id, with the manifest's location and modification
+    /// date at the time it was parsed.
     private struct CachedManifest {
+        var url: URL
         var modificationDate: Date?
         var namesByID: [String: String]
     }
@@ -57,13 +70,13 @@ nonisolated enum ThawFocusModeStore {
         ) as? Date
 
         return cache.withLock { cached in
-            if let cached, cached.modificationDate == modificationDate {
+            if let cached, cached.url == manifestURL, cached.modificationDate == modificationDate {
                 return cached.namesByID[id]
             }
             guard let data = try? Data(contentsOf: manifestURL) else {
                 // Cache the miss too, so a missing manifest does not retry the
                 // read on every poll.
-                cached = CachedManifest(modificationDate: modificationDate, namesByID: [:])
+                cached = CachedManifest(url: manifestURL, modificationDate: modificationDate, namesByID: [:])
                 return nil
             }
 
@@ -78,7 +91,7 @@ nonisolated enum ThawFocusModeStore {
                 } else {
                     [:]
                 }
-            cached = CachedManifest(modificationDate: modificationDate, namesByID: namesByID)
+            cached = CachedManifest(url: manifestURL, modificationDate: modificationDate, namesByID: namesByID)
             return namesByID[id]
         }
     }
