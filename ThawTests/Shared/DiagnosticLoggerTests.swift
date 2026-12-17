@@ -6,6 +6,7 @@
 //  Licensed under the GNU GPLv3
 
 import Foundation
+import OSLog
 import Testing
 @testable import Thaw
 
@@ -46,6 +47,24 @@ struct DiagnosticLoggerLevelTests {
     @Test("The error level's raw value is ERROR")
     func errorRawValue() {
         #expect(DiagnosticLogger.Level.error.rawValue == "ERROR")
+    }
+
+    // MARK: - Unified Log Types
+
+    /// `Logger.notice` writes `.default` and `Logger.warning` writes `.error`,
+    /// so `DiagLog` keeps sending each level where those methods did.
+    @Test(
+        "Each level maps to the unified log type Logger uses for it",
+        arguments: [
+            (DiagnosticLogger.Level.debug, OSLogType.debug),
+            (.info, .info),
+            (.notice, .default),
+            (.warning, .error),
+            (.error, .error),
+        ]
+    )
+    func osLogTypeMatchesLogger(level: DiagnosticLogger.Level, expected: OSLogType) {
+        #expect(level.osLogType == expected)
     }
 
     // MARK: - Init From Raw Value

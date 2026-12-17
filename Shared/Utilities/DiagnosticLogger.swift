@@ -571,6 +571,17 @@ final nonisolated class DiagnosticLogger: @unchecked Sendable {
         case notice = "NOTICE"
         case warning = "WARNING"
         case error = "ERROR"
+
+        /// The unified log type for this level, the one the matching `Logger`
+        /// method writes: `notice` is `.default` and `warning` is `.error`.
+        var osLogType: OSLogType {
+            switch self {
+            case .debug: .debug
+            case .info: .info
+            case .notice: .default
+            case .warning, .error: .error
+            }
+        }
     }
 
     /// Writes a log message to the diagnostic log file.
@@ -695,44 +706,79 @@ nonisolated extension DiagnosticLogger {
 /// log.debug("something happened")
 /// ```
 nonisolated struct DiagLog {
+    /// Whether messages reach the unified log in the clear unless a caller
+    /// says otherwise.
+    ///
+    /// Messages carry other apps' menu bar item titles and process names, and
+    /// the unified log is readable in Console, by `log stream` and in a
+    /// sysdiagnose. A release build marks the whole message private there, so
+    /// it shows as `<private>`; a debug build keeps it readable for the
+    /// developer's own console. The diagnostic log file always has the full
+    /// text, since the user turns it on and it stays in their own Library.
+    static let revealsMessagesInOSLogByDefault: Bool = {
+        #if DEBUG
+            true
+        #else
+            false
+        #endif
+    }()
+
+    private let osLog: OSLog
     private let osLogger: Logger
     private let category: String
+    private let revealsMessagesInOSLog: Bool
 
     init(category: String) {
-        self.osLogger = Logger(
-            subsystem: Bundle.main.bundleIdentifier ?? "com.stonerl.Thaw",
-            category: category
+        self.init(
+            category: category,
+            osLog: OSLog(
+                subsystem: Bundle.main.bundleIdentifier ?? "com.stonerl.Thaw",
+                category: category
+            ),
+            revealsMessagesInOSLog: Self.revealsMessagesInOSLogByDefault
         )
+    }
+
+    /// Creates a logger that writes to `osLog` and decides for itself whether
+    /// the unified log gets the message in the clear.
+    init(category: String, osLog: OSLog, revealsMessagesInOSLog: Bool) {
+        self.osLog = osLog
+        self.osLogger = Logger(osLog)
         self.category = category
+        self.revealsMessagesInOSLog = revealsMessagesInOSLog
     }
 
     func debug(_ message: @autoclosure () -> String) {
-        let msg = message()
-        osLogger.debug("\(msg, privacy: .public)")
-        DiagnosticLogger.shared.log(level: .debug, category: category, message: msg)
+        write(.debug, message)
     }
 
     func info(_ message: @autoclosure () -> String) {
-        let msg = message()
-        osLogger.info("\(msg, privacy: .public)")
-        DiagnosticLogger.shared.log(level: .info, category: category, message: msg)
+        write(.info, message)
     }
 
     func notice(_ message: @autoclosure () -> String) {
-        let msg = message()
-        osLogger.notice("\(msg, privacy: .public)")
-        DiagnosticLogger.shared.log(level: .notice, category: category, message: msg)
+        write(.notice, message)
     }
 
     func warning(_ message: @autoclosure () -> String) {
-        let msg = message()
-        osLogger.warning("\(msg, privacy: .public)")
-        DiagnosticLogger.shared.log(level: .warning, category: category, message: msg)
+        write(.warning, message)
     }
 
     func error(_ message: @autoclosure () -> String) {
+        write(.error, message)
+    }
+
+    /// Sends one message to the unified log and the diagnostic log file.
+    ///
+    /// The privacy argument of an `os_log` interpolation has to be a constant,
+    /// so each choice gets its own call.
+    private func write(_ level: DiagnosticLogger.Level, _ message: () -> String) {
         let msg = message()
-        osLogger.error("\(msg, privacy: .public)")
-        DiagnosticLogger.shared.log(level: .error, category: category, message: msg)
+        if revealsMessagesInOSLog {
+            osLogger.log(level: level.osLogType, "\(msg, privacy: .public)")
+        } else {
+            osLogger.log(level: level.osLogType, "\(msg, privacy: .private)")
+        }
+        DiagnosticLogger.shared.log(level: level, category: category, message: msg)
     }
 }
