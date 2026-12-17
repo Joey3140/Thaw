@@ -148,7 +148,9 @@ extension MenuBarItemImageCache {
         )
     }
 
-    /// Logs cache details for debugging memory issues. Never called automatically.
+    /// Logs cache details for debugging memory issues. AppState calls it after
+    /// a full cache update once more than 15 images are cached, and the search
+    /// panel calls it when it opens.
     func logCacheStatus(_ context: String = "Manual check") {
         let imageSize = images.count
         let lruSize = accessOrder.count
@@ -157,6 +159,11 @@ extension MenuBarItemImageCache {
         let (failedCount, blacklistedCount) = failedCapturesLock.withLock { dict in
             (dict.count, dict.values.count(where: { $0.failureCount >= Self.maxFailuresBeforeBlacklist }))
         }
+        // Display snapshots usually share the live entries' buffers; those
+        // count once.
+        let pixelBytes = CapturedImage.totalPixelBytes(
+            of: Array(images.values) + imagesByDisplay.values.flatMap(\.values)
+        )
 
         let lruDescription = accessOrder.map { "\($0)" }.joined(separator: ", ")
 
@@ -166,7 +173,7 @@ extension MenuBarItemImageCache {
             Cache size: \(imageSize)/\(maxSize) (\(usagePercent)% full)
             LRU order count: \(lruSize)
             Failed captures: \(failedCount) (blacklisted: \(blacklistedCount))
-            Memory impact: ~\(imageSize * 100)KB (estimated)
+            Pixel memory: ~\(pixelBytes / 1024)KB (cached images and display snapshots)
             LRU order: \(lruDescription)
             ======================================
             """

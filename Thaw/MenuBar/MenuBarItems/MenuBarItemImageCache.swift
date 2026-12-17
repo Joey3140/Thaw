@@ -99,6 +99,27 @@ final class MenuBarItemImageCache: @unchecked Sendable {
             return hasher.finalize()
         }
 
+        /// The bytes the image's pixel buffer occupies.
+        ///
+        /// Exact for the cache's own images, which are redrawn into buffers of
+        /// their own size by `detachedCopy()` or decoded from the capture
+        /// service. A raw `cropping(to:)` result would report only its own
+        /// rows while pinning the whole composite it was cut from.
+        var pixelByteCount: Int {
+            cgImage.bytesPerRow * cgImage.height
+        }
+
+        /// The pixel bytes behind `images`, counting a buffer held under more
+        /// than one key (a display snapshot and the live entry) once.
+        static func totalPixelBytes(of images: some Sequence<CapturedImage>) -> Int {
+            var seen = Set<ObjectIdentifier>()
+            var total = 0
+            for image in images where seen.insert(ObjectIdentifier(image.cgImage)).inserted {
+                total += image.pixelByteCount
+            }
+            return total
+        }
+
         /// The image's size, applying scale.
         var scaledSize: CGSize {
             CGSize(
