@@ -6,6 +6,7 @@
 //  Licensed under the GNU GPLv3
 
 import Foundation
+import OSLog
 import Testing
 @testable import Thaw
 
@@ -229,6 +230,82 @@ struct DiagnosticLoggerFileTests {
             #expect(landed, "the marker never reached the log file")
             #expect(!contents(of: file).contains(dropped))
         }
+    }
+
+    // MARK: DiagLog sinks
+
+    /// `DiagLog` reads the shared logger's state to decide whether a message is
+    /// worth building, so these cases live in this serialized suite.
+    @Test("DiagLog does not build a message that no sink will take")
+    func diagLogSkipsAMessageNobodyTakes() {
+        DiagnosticLogger.shared.isEnabled = false
+        let log = DiagLog(category: "FileTests", osLog: .disabled, revealsMessagesInOSLog: true)
+        var built = 0
+        func message() -> String {
+            built += 1
+            return "never built"
+        }
+
+        log.debug(message())
+        log.info(message())
+        log.notice(message())
+        log.warning(message())
+        log.error(message())
+
+        #expect(built == 0)
+    }
+
+    @Test("DiagLog builds a message once when only the log file takes it")
+    func diagLogBuildsOnceForTheFile() async throws {
+        try await withTemporaryLogDirectory { tmp in
+            let file = tmp.appendingPathComponent("thaw.log")
+            DiagnosticLogger.shared.attachToFile(at: file)
+            let log = DiagLog(category: "FileTests", osLog: .disabled, revealsMessagesInOSLog: false)
+            let marker = "file-only-\(UUID().uuidString)"
+            var built = 0
+            func message() -> String {
+                built += 1
+                return marker
+            }
+
+            log.debug(message())
+
+            #expect(built == 1)
+            let landed = await waitUntil { contents(of: file).contains("[DEBUG] [FileTests] \(marker)") }
+            #expect(landed, "the message never reached the log file")
+        }
+    }
+
+    @Test("DiagLog builds a message once when only the unified log takes it")
+    func diagLogBuildsOnceForTheUnifiedLog() throws {
+        DiagnosticLogger.shared.isEnabled = false
+        // The unified log always takes the error level.
+        let osLog = OSLog(subsystem: "com.stonerl.ThawTests", category: "DiagLogSinks")
+        try #require(osLog.isEnabled(type: .error))
+        let log = DiagLog(category: "FileTests", osLog: osLog, revealsMessagesInOSLog: false)
+        var built = 0
+        func message() -> String {
+            built += 1
+            return "unified log only"
+        }
+
+        log.error(message())
+
+        #expect(built == 1)
+    }
+
+    @Test("Every DiagLog level forwards without diagnostic logging enabled")
+    func diagLogLevelsForwardWhenDisabled() {
+        // Here rather than in a parallel suite: another suite attaching a file
+        // would turn the shared logger on underneath the final check.
+        DiagnosticLogger.shared.isEnabled = false
+        let log = DiagLog(category: "DiagLogTests")
+        log.debug("debug \(42)")
+        log.info("info")
+        log.notice("notice")
+        log.warning("warning")
+        log.error("error")
+        #expect(!DiagnosticLogger.shared.isEnabled)
     }
 
     // MARK: Retention

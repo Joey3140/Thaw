@@ -768,17 +768,35 @@ nonisolated struct DiagLog {
         write(.error, message)
     }
 
-    /// Sends one message to the unified log and the diagnostic log file.
+    /// Sends one message to whichever of the unified log and the diagnostic
+    /// log file will take it, and builds the message only when one will.
+    ///
+    /// Debug is the most common level, and the unified log drops it unless
+    /// someone streams at that level, so with file logging off those messages
+    /// were interpolated around the clock for nothing. `OSLog.isEnabled(type:)`
+    /// is `os_log_type_enabled`, there since macOS 10.12, whereas
+    /// `Logger.isEnabled(type:)` needs macOS 26.4, later than the 26.0
+    /// deployment target. The parameter stays non-escaping, so call sites need
+    /// no explicit `self`.
     ///
     /// The privacy argument of an `os_log` interpolation has to be a constant,
     /// so each choice gets its own call.
     private func write(_ level: DiagnosticLogger.Level, _ message: () -> String) {
+        let type = level.osLogType
+        let toUnifiedLog = osLog.isEnabled(type: type)
+        let toFile = DiagnosticLogger.shared.isEnabled
+        guard toUnifiedLog || toFile else { return }
+
         let msg = message()
-        if revealsMessagesInOSLog {
-            osLogger.log(level: level.osLogType, "\(msg, privacy: .public)")
-        } else {
-            osLogger.log(level: level.osLogType, "\(msg, privacy: .private)")
+        if toUnifiedLog {
+            if revealsMessagesInOSLog {
+                osLogger.log(level: type, "\(msg, privacy: .public)")
+            } else {
+                osLogger.log(level: type, "\(msg, privacy: .private)")
+            }
         }
-        DiagnosticLogger.shared.log(level: level, category: category, message: msg)
+        if toFile {
+            DiagnosticLogger.shared.log(level: level, category: category, message: msg)
+        }
     }
 }
